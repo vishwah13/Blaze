@@ -1,13 +1,18 @@
 #include <cmath>
+#include <tuple>
 #include "tgaimage.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "model.h"
 
 constexpr TGAColor white   = {255, 255, 255, 255}; // attention, BGRA order
 constexpr TGAColor green   = {  0, 255,   0, 255};
 constexpr TGAColor red     = {  0,   0, 255, 255};
 constexpr TGAColor blue    = {255, 128,  64, 255};
 constexpr TGAColor yellow  = {  0, 200, 255, 255};
+
+constexpr int width = 800;
+constexpr int height = 600;
 
 void line(int ax, int ay, int bx, int by, TGAImage& framebuffer, TGAColor color) {
     bool steep = std::abs(ax - bx) < std::abs(ay - by);
@@ -34,13 +39,46 @@ void line(int ax, int ay, int bx, int by, TGAImage& framebuffer, TGAColor color)
     }
 }
 
+double signed_triangle_area(int ax, int ay, int bx, int by, int cx, int cy) {
+    return .5 * ((by - ay) * (bx + ax) + (cy - by) * (cx + bx) + (ay - cy) * (ax + cx));
+}
+
+void triangle(int ax, int ay, int bx, int by, int cx, int cy, TGAImage& framebuffer, TGAColor color) {
+    int bbminx = std::min(std::min(ax, bx), cx); // bounding box for the triangle
+    int bbminy = std::min(std::min(ay, by), cy); // defined by its top left and bottom right corners
+    int bbmaxx = std::max(std::max(ax, bx), cx);
+    int bbmaxy = std::max(std::max(ay, by), cy);
+    double total_area = signed_triangle_area(ax, ay, bx, by, cx, cy);
+    if (total_area < 1) return;
+
+#pragma omp parallel for
+    for (int x = bbminx; x <= bbmaxx; x++) {
+        for (int y = bbminy; y <= bbmaxy; y++) {
+            double alpha = signed_triangle_area(x, y, bx, by, cx, cy) / total_area;
+            double beta = signed_triangle_area(x, y, cx, cy, ax, ay) / total_area;
+            double gamma = signed_triangle_area(x, y, ax, ay, bx, by) / total_area;
+            if (alpha < 0 || beta < 0 || gamma < 0) continue; // negative barycentric coordinate => the pixel is outside the triangle
+            framebuffer.set(x, y, color);
+        }
+    }
+}
+
+std::tuple<int, int> project(vec3 v) { // First of all, (x,y) is an orthogonal projection of the vector (x,y,z).
+    return { (v.x + 1.) * width / 2,   // Second, since the input models are scaled to have fit in the [-1,1]^3 world coordinates,
+             height - 1 - (v.y + 1.) * height / 2 }; // we want to shift the vector (x,y) and then scale it to span the entire screen while considering SDL y axis which points down.
+}
+
 int main(int argc, char** argv) {
-    constexpr int width  = 800;
-    constexpr int height = 600;
 
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         SDL_Log("SDL_Init failed: %s",SDL_GetError());
+        return 1;
+    }
+
+    if (argc != 2)
+    {
+        SDL_Log("No model path provided !!!");
         return 1;
     }
 
@@ -52,10 +90,30 @@ int main(int argc, char** argv) {
     SDL_Surface* fb = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_BGRA32,
         framebuffer.buffer(), width * 4);
 
-    int ax =  7, ay =  3;
-    int bx = 12, by = 37;
-    int cx = 62, cy = 53;
+    if (argc != 2) {
+        return 1;
+    }
 
+    Model model(argv[1]);
+
+ /*   int ax =  7, ay =  3;
+    int bx = 12, by = 37;
+    int cx = 62, cy = 53;*/
+
+    // doing rendering things from here
+      /* triangle(7, 45, 35, 100, 45, 60, framebuffer, red);
+       triangle(120, 35, 90, 5, 45, 110, framebuffer, white);
+       triangle(115, 83, 80, 90, 85, 120, framebuffer, green);*/
+
+    for (int i = 0; i < model.nfaces(); i++) { // iterate through all triangles
+        auto [ax, ay] = project(model.vert(i, 0));
+        auto [bx, by] = project(model.vert(i, 1));
+        auto [cx, cy] = project(model.vert(i, 2));
+        TGAColor rnd;
+        for (int c = 0; c < 3; c++) rnd[c] = std::rand() % 255;
+        rnd[3] = 255;
+        triangle(ax, ay, bx, by, cx, cy, framebuffer, rnd);
+    }
    
 
     bool running = true;
@@ -69,15 +127,6 @@ int main(int argc, char** argv) {
                 running = false;
             }
         }
-
-        // doing rendering things from here
-        line(ax, ay, bx, by, framebuffer, yellow);
-        line(bx, by, cx, cy, framebuffer, blue);
-        line(cx, cy, ax, ay, framebuffer, red);
-
-        framebuffer.set(ax, ay, white);
-        framebuffer.set(bx, by, white);
-        framebuffer.set(cx, cy, white);
 
         SDL_Surface* win = SDL_GetWindowSurface(window);
         if (!SDL_BlitSurfaceScaled(fb, nullptr, win, nullptr, SDL_SCALEMODE_NEAREST))
