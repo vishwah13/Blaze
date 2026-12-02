@@ -43,7 +43,7 @@ double signed_triangle_area(int ax, int ay, int bx, int by, int cx, int cy) {
     return .5 * ((by - ay) * (bx + ax) + (cy - by) * (cx + bx) + (ay - cy) * (ax + cx));
 }
 
-void triangle(int ax, int ay, int bx, int by, int cx, int cy, TGAImage& framebuffer, TGAColor color) {
+void triangle(int ax, int ay,int az, int bx, int by, int bz, int cx, int cy, int cz, TGAImage& framebuffer, TGAImage& zbuffer, TGAColor color) {
     int bbminx = std::min(std::min(ax, bx), cx); // bounding box for the triangle
     int bbminy = std::min(std::min(ay, by), cy); // defined by its top left and bottom right corners
     int bbmaxx = std::max(std::max(ax, bx), cx);
@@ -58,14 +58,17 @@ void triangle(int ax, int ay, int bx, int by, int cx, int cy, TGAImage& framebuf
             double beta = signed_triangle_area(x, y, cx, cy, ax, ay) / total_area;
             double gamma = signed_triangle_area(x, y, ax, ay, bx, by) / total_area;
             if (alpha < 0 || beta < 0 || gamma < 0) continue; // negative barycentric coordinate => the pixel is outside the triangle
+            unsigned char z = static_cast<unsigned char>(alpha * az + beta * bz + gamma * cz);
+            if (z <= zbuffer.get(x, y)[0]) continue;
+            zbuffer.set(x, y, {z});
             framebuffer.set(x, y, color);
         }
     }
 }
 
-std::tuple<int, int> project(vec3 v) { // First of all, (x,y) is an orthogonal projection of the vector (x,y,z).
+std::tuple<int, int, int> project(vec3 v) { // First of all, (x,y) is an orthogonal projection of the vector (x,y,z).
     return { (v.x + 1.) * width / 2,   // Second, since the input models are scaled to have fit in the [-1,1]^3 world coordinates,
-             height - 1 - (v.y + 1.) * height / 2 }; // we want to shift the vector (x,y) and then scale it to span the entire screen while considering SDL y axis which points down.
+             height - 1 - (v.y + 1.) * height / 2,(v.z + 1)* 255/2}; // we want to shift the vector (x,y) and then scale it to span the entire screen while considering SDL y axis which points down.
 }
 
 int main(int argc, char** argv) {
@@ -86,6 +89,7 @@ int main(int argc, char** argv) {
     SDL_SetWindowSurfaceVSync(window,1);
 
     TGAImage framebuffer(width, height, TGAImage::RGBA);
+    TGAImage zbuffer(width,height, TGAImage::GRAYSCALE);
 
     SDL_Surface* fb = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_BGRA32,
         framebuffer.buffer(), width * 4);
@@ -96,23 +100,14 @@ int main(int argc, char** argv) {
 
     Model model(argv[1]);
 
- /*   int ax =  7, ay =  3;
-    int bx = 12, by = 37;
-    int cx = 62, cy = 53;*/
-
-    // doing rendering things from here
-      /* triangle(7, 45, 35, 100, 45, 60, framebuffer, red);
-       triangle(120, 35, 90, 5, 45, 110, framebuffer, white);
-       triangle(115, 83, 80, 90, 85, 120, framebuffer, green);*/
-
     for (int i = 0; i < model.nfaces(); i++) { // iterate through all triangles
-        auto [ax, ay] = project(model.vert(i, 0));
-        auto [bx, by] = project(model.vert(i, 1));
-        auto [cx, cy] = project(model.vert(i, 2));
+        auto [ax, ay, az] = project(model.vert(i, 0));
+        auto [bx, by, bz] = project(model.vert(i, 1));
+        auto [cx, cy, cz] = project(model.vert(i, 2));
         TGAColor rnd;
         for (int c = 0; c < 3; c++) rnd[c] = std::rand() % 255;
         rnd[3] = 255;
-        triangle(ax, ay, bx, by, cx, cy, framebuffer, rnd);
+        triangle(ax, ay, az, bx, by, bz, cx, cy, cz, framebuffer, zbuffer, rnd);
     }
    
 
